@@ -1,0 +1,19 @@
+[Unit]
+Description=Power outage Telegram bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=powerbot
+Group=powerbot
+WorkingDirectory=/opt/power_bot
+EnvironmentFile=/opt/power_bot/power_bot/.env
+ExecStart=/opt/power_bot/venv/bin/python -m power_bot.bot
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

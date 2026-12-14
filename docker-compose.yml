@@ -1,0 +1,9 @@
+services:
+  power-bot:
+    build: .
+    container_name: power-bot
+    restart: unless-stopped
+    environment:
+      POWER_BOT_TOKEN: ${POWER_BOT_TOKEN}
+    volumes:
+      - ./data:/app/power_bot/data
