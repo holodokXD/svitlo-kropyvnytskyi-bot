@@ -93,6 +93,12 @@ def _owner_only(handler):
 async def _cb_owner(callback: CallbackQuery) -> bool:
     if _is_owner(callback.from_user.id):
         return True
+    log.info(
+        "admin callback denied: id=%s username=%s data=%s",
+        callback.from_user.id,
+        callback.from_user.username,
+        callback.data,
+    )
     await callback.answer("⛔ Немає доступу", show_alert=True)
     return False
 
@@ -292,7 +298,16 @@ async def _render_owners(message: Message) -> None:
 # ---------------------------------------------------------------------------
 @router.message(Command("admin"))
 async def cmd_admin(message: Message) -> None:
-    if not _is_owner(message.from_user.id if message.from_user else None):
+    user = message.from_user
+    uid = user.id if user else None
+    ok = _is_owner(uid)
+    log.info(
+        "admin request: id=%s username=%s owner=%s",
+        uid,
+        user.username if user else None,
+        ok,
+    )
+    if not ok:
         await message.answer("⛔ Ця команда лише для власника бота.")
         return
     await message.answer(_menu_text(), reply_markup=admin_menu_kb())
@@ -705,7 +720,14 @@ async def cmd_myid(message: Message) -> None:
     user = message.from_user
     if user is None:
         return
-    owner = "так 👑" if _is_owner(user.id) else "ні"
+    is_owner = _is_owner(user.id)
+    log.info(
+        "myid request: id=%s username=%s owner=%s",
+        user.id,
+        user.username,
+        is_owner,
+    )
+    owner = "так 👑" if is_owner else "ні"
     name = " ".join(part for part in (user.first_name, user.last_name) if part)
     await message.answer(
         f"🪪 Твій Telegram ID: <code>{user.id}</code>\n"

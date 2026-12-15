@@ -16,6 +16,7 @@ from .ua_outages import (
     current_outage,
     next_outage,
 )
+from .ua_outages.models import at as kyiv_at
 
 MAX_TEXT = 3900
 
@@ -104,6 +105,64 @@ def fmt_remaining(delta: timedelta) -> str:
     return f"{days} дн {hours} г" if hours else f"{days} дн"
 
 
+@dataclass(slots=True)
+class DaySegment:
+    """Шматок дня з однаковим станом світла: on / off / maybe."""
+
+    start: datetime
+    end: datetime
+    state: str
+
+
+def day_segments(schedule: DaySchedule, group: str) -> list[DaySegment]:
+    """Розбити добу черги на відрізки: 00:00–24:00, без дірок.
+
+    Відключення за графіком — ``off`` (🔴), можливі — ``maybe`` (🟡),
+    увесь інший час — ``on`` (🟢).
+    """
+
+    day_start = kyiv_at(schedule.day, 0)
+    day_end = kyiv_at(schedule.day + timedelta(days=1), 0)
+    clipped: list[tuple[datetime, datetime, bool]] = []
+    for outage in schedule.outages(group):
+        start = max(outage.start.astimezone(KYIV), day_start)
+        end = min(outage.end.astimezone(KYIV), day_end)
+        if end > start:
+            clipped.append((start, end, outage.possible))
+    clipped.sort(key=lambda item: (item[0], item[2]))
+
+    segments: list[DaySegment] = []
+    cursor = day_start
+    for start, end, possible in clipped:
+        if end <= cursor:
+            continue
+        if start > cursor:
+            segments.append(DaySegment(cursor, start, "on"))
+        seg_start = max(start, cursor)
+        segments.append(DaySegment(seg_start, end, "maybe" if possible else "off"))
+        cursor = end
+    if cursor < day_end:
+        segments.append(DaySegment(cursor, day_end, "on"))
+    return segments
+
+
+_SEGMENT_STYLE = {
+    "on": ("🟢", "світло є"),
+    "off": ("🔴", "вимкнено"),
+    "maybe": ("🟡", "можливе відключення"),
+}
+
+
+def fmt_segment_line(segment: DaySegment, day: date, now: datetime) -> str:
+    day_end = kyiv_at(day + timedelta(days=1), 0)
+    start = segment.start.astimezone(KYIV)
+    end = segment.end.astimezone(KYIV)
+    end_label = "24:00" if end == day_end else f"{end:%H:%M}"
+    icon, label = _SEGMENT_STYLE[segment.state]
+    suffix = " <b>← зараз</b>" if segment.start <= now < segment.end else ""
+    return f"{icon} <code>{start:%H:%M}–{end_label}</code> {label}{suffix}"
+
+
 def fmt_outage_line(outage: Outage, *, now: datetime | None = None, current: Outage | None = None) -> str:
     icon = "🟡" if outage.possible else "🔴"
     suffix = ""
@@ -134,14 +193,14 @@ def status_line(schedules: dict[date, DaySchedule], group: str, now: datetime) -
             lines.append(f"🟡 Можливе відключення зараз, до <b>{end:%H:%M}</b>")
         else:
             lines.append(f"🔴 Зараз відключення, до <b>{end:%H:%M}</b>")
+    else:
+        lines.append("🟢 Зараз світло є.")
     if upcoming is not None:
         icon = "🟡" if upcoming.possible else "🔴"
         lines.append(
             f"🕗 Наступне: {icon} <code>{fmt_range(upcoming)}</code> "
             f"<i>(через {fmt_remaining(upcoming.start - now)})</i>"
         )
-    if not lines:
-        lines.append("🟢 Зараз за графіком світло.")
     return "\n".join(lines)
 
 
@@ -167,9 +226,22 @@ def main_text(
         f"🔢 {esc(op.group_label.capitalize())}: <b>{esc(sub.group)}</b>",
         "",
         status_line(schedules, sub.group, now),
-        "",
-        f"⏰ Нагадування: {esc(reminder)}",
     ]
+    today_schedule = schedules.get(now.astimezone(KYIV).date())
+    if today_schedule is not None and not today_schedule.unknown.get(sub.group):
+        lines.extend(
+            [
+                "",
+                f"<b>{esc(fmt_day(today_schedule.day, now))}</b>",
+                _day_block(today_schedule, sub.group, now, include_notes=False),
+            ]
+        )
+    lines.extend(
+        [
+            "",
+            f"⏰ Нагадування: {esc(reminder)}",
+        ]
+    )
     if fresh_at is not None:
         lines.append(
             f"<i>Дані: {esc(source or '—')} · {esc(fmt_stamp(fresh_at))}</i>"
@@ -186,18 +258,24 @@ def _day_block(
     if unknown:
         return f"⚠️ {esc(unknown)}"
 
-    outages = schedule.outages(group)
-    if outages:
-        current, _ = _current_and_next({schedule.day: schedule}, group, now)
-        lines = [fmt_outage_line(outage, now=now, current=current) for outage in outages]
+    if schedule.mentions(group):
+        lines = [
+            fmt_segment_line(segment, schedule.day, now)
+            for segment in day_segments(schedule, group)
+        ]
+        outages = schedule.outages(group)
         definite = sum(
             (outage.duration for outage in outages if not outage.possible),
             timedelta(),
         )
+        possible = sum(
+            (outage.duration for outage in outages if outage.possible),
+            timedelta(),
+        )
         if definite:
-            lines.append(f"<i>Разом: {fmt_duration(definite)}</i>")
-    elif schedule.mentions(group):
-        lines = ["🟢 Відключень за графіком немає."]
+            lines.append(f"<i>Разом без світла: {fmt_duration(definite)}</i>")
+        if possible:
+            lines.append(f"<i>Можливо без світла: {fmt_duration(possible)}</i>")
     else:
         lines = ["ℹ️ Оператор не вказав цю чергу на цей день."]
 
@@ -243,6 +321,12 @@ def schedule_text(
             else:
                 lines.append(_day_block(schedule, sub.group, now))
             lines.append("")
+
+    if schedules:
+        lines.append(
+            "<i>🔴 вимкнено · 🟢 світло є · 🟡 можливе відключення</i>"
+        )
+        lines.append("")
 
     if fresh_at is not None:
         lines.append(
