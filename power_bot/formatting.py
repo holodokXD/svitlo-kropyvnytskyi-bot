@@ -491,22 +491,21 @@ def notification_text(
     place = f"📍 Кропивницький · {esc(op.group_label)} {esc(sub.group)}"
 
     if kind == "before":
+        minutes = max(1, round((outage.start - now).total_seconds() / 60))
         if possible:
-            title = "🟡 <b>Можливе відключення скоро</b>"
+            title = f"🟡 <b>Можливо, за ~{minutes} хв вимкнуть світло</b>"
         else:
-            title = "⏰ <b>Скоро відключення</b>"
-        left = fmt_remaining(outage.start - now)
-        return (
-            f"{title}\n{place}\n"
-            f"🔴 <code>{range_text}</code>\n"
-            f"Залишилось ~{left}."
-        )
+            title = f"⏰ <b>Через ~{minutes} хв вимкнуть світло</b>"
+        lines = [title, place, f"🔴 <code>{range_text}</code>"]
+        if minutes >= 5:
+            lines.append("<i>Заряди телефон і павербанк, дістань ліхтар.</i>")
+        return "\n".join(lines)
 
     if kind == "start":
         if possible:
-            title = "🟡 <b>Можливо, світло зникло</b>"
+            title = "🟡 <b>Можливе відключення</b>"
         else:
-            title = "🔴 <b>Світло мало б зникнути</b>"
+            title = "🔴 <b>За графіком — відключення</b>"
         return (
             f"{title}\n{place}\n"
             f"🔴 <code>{range_text}</code>\n"
@@ -516,7 +515,7 @@ def notification_text(
     if possible:
         title = "🟡 <b>Можливо, світло повернулося</b>"
     else:
-        title = "🟢 <b>Світло мало б повернутися</b>"
+        title = "🟢 <b>За графіком світло мало повернутися</b>"
     return (
         f"{title}\n{place}\n"
         f"🔴 <code>{range_text}</code>\n"

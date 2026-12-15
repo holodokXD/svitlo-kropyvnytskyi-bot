@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS subscriptions (
     region_id        TEXT    NOT NULL,
     operator_id      TEXT    NOT NULL,
     group_name       TEXT    NOT NULL,
-    notify_before    INTEGER NOT NULL DEFAULT 15,
+    notify_before    INTEGER NOT NULL DEFAULT 10,
     notify_start     INTEGER NOT NULL DEFAULT 1,
     notify_end       INTEGER NOT NULL DEFAULT 1,
     notify_changes   INTEGER NOT NULL DEFAULT 1,
@@ -84,7 +84,7 @@ class Subscription:
     region_id: str
     operator_id: str
     group: str
-    notify_before: int = 15
+    notify_before: int = 10
     notify_start: bool = True
     notify_end: bool = True
     notify_changes: bool = True
