@@ -13,6 +13,11 @@ from .config import ADMIN_ID
 from .ua_outages import DaySchedule, now_kyiv
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (
+    key    TEXT PRIMARY KEY,
+    value  TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS owners (
     chat_id   INTEGER PRIMARY KEY,
     added_at  TEXT    NOT NULL,
@@ -119,6 +124,24 @@ class Storage:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA synchronous=NORMAL")
             self._db.executescript(SCHEMA)
+            self._db.commit()
+            self._migrate_default_before()
+
+    def _migrate_default_before(self) -> None:
+        """Одноразово: старий типовий нагадувач 15 хв → новий 10 хв."""
+
+        with self._lock:
+            done = self._db.execute(
+                "SELECT 1 FROM meta WHERE key='default_before_10'"
+            ).fetchone()
+            if done is not None:
+                return
+            self._db.execute(
+                "UPDATE subscriptions SET notify_before=10 WHERE notify_before=15"
+            )
+            self._db.execute(
+                "INSERT INTO meta(key, value) VALUES ('default_before_10', '1')"
+            )
             self._db.commit()
 
     # ---------- підписки ----------
